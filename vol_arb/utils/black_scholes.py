@@ -2,6 +2,7 @@
 Black-Scholes option pricing model and Greeks calculations.
 """
 import numpy as np
+from scipy.special import ndtr
 from scipy.stats import norm
 from typing import Tuple, Dict
 
@@ -234,3 +235,113 @@ def calculate_volatility_exposure(
     """
     shares_per_contract = 100
     return vega * position_size * shares_per_contract
+
+
+def black76_price(
+    F: float,
+    K: np.ndarray,
+    T: float,
+    r: float,
+    sigma: np.ndarray,
+    option_type: str = 'call'
+) -> np.ndarray:
+    """
+    Price European options off a forward or futures price (Black 1976).
+
+    Index options settle against the index but are priced off its future, so this
+    avoids having to guess the dividend yield. Works on whole arrays of strikes.
+
+    Args:
+        F: Forward price for the option's expiry
+        K: Strike price(s)
+        T: Time to expiration (in years)
+        r: Risk-free interest rate (annualized)
+        sigma: Volatility (annualized), one value or one per strike
+        option_type: 'call' or 'put', for all strikes
+
+    Returns:
+        Option price(s)
+    """
+    if option_type not in ('call', 'put'):
+        raise ValueError("option_type must be 'call' or 'put'")
+    sign = 1.0 if option_type == 'call' else -1.0
+    K = np.asarray(K, dtype=float)
+    if T <= 0:
+        return np.maximum(sign * (F - K), 0.0)
+
+    sd = np.asarray(sigma, dtype=float) * np.sqrt(T)
+    d1 = np.log(F / K) / sd + 0.5 * sd
+    return np.exp(-r * T) * sign * (F * ndtr(sign * d1) - K * ndtr(sign * (d1 - sd)))
+
+
+def black76_delta(
+    F: float,
+    K: np.ndarray,
+    T: float,
+    sigma: np.ndarray,
+    option_type: str = 'call'
+) -> np.ndarray:
+    """
+    Delta with respect to the forward, undiscounted. Works on arrays of strikes.
+
+    Args:
+        F: Forward price for the option's expiry
+        K: Strike price(s)
+        T: Time to expiration (in years)
+        sigma: Volatility (annualized), one value or one per strike
+        option_type: 'call' or 'put', for all strikes
+
+    Returns:
+        Delta(s): 0 to 1 for calls, -1 to 0 for puts
+    """
+    if option_type not in ('call', 'put'):
+        raise ValueError("option_type must be 'call' or 'put'")
+    sign = 1.0 if option_type == 'call' else -1.0
+    sd = np.asarray(sigma, dtype=float) * np.sqrt(T)
+    d1 = np.log(F / np.asarray(K, dtype=float)) / sd + 0.5 * sd
+    return sign * ndtr(sign * d1)
+
+
+def black76_implied_volatility(
+    option_price: np.ndarray,
+    F: float,
+    K: np.ndarray,
+    T: float,
+    r: float,
+    option_type: str = 'call',
+    max_volatility: float = 5.0
+) -> np.ndarray:
+    """
+    Implied volatility by bisection, for whole arrays of strikes.
+
+    Slower per step than Newton-Raphson but it cannot diverge, which matters for
+    far out-of-the-money strikes where vega is close to zero.
+
+    Args:
+        option_price: Market price(s) of the option
+        F: Forward price for the option's expiry
+        K: Strike price(s)
+        T: Time to expiration (in years)
+        r: Risk-free interest rate (annualized)
+        option_type: 'call' or 'put', for all strikes
+        max_volatility: Upper end of the search
+
+    Returns:
+        Implied volatility per strike, NaN where no volatility gives the price
+    """
+    price = np.asarray(option_price, dtype=float)
+    K = np.asarray(K, dtype=float)
+    low = np.full(np.broadcast(price, K).shape, 1e-4)
+    high = np.full_like(low, max_volatility)
+    if T <= 0:
+        return np.full_like(low, np.nan)
+
+    floor = black76_price(F, K, T, r, low, option_type)
+    ceiling = black76_price(F, K, T, r, high, option_type)
+    solvable = (price > floor) & (price < ceiling)
+    for _ in range(50):
+        middle = 0.5 * (low + high)
+        too_low = black76_price(F, K, T, r, middle, option_type) < price
+        low = np.where(too_low, middle, low)
+        high = np.where(too_low, high, middle)
+    return np.where(solvable, 0.5 * (low + high), np.nan)

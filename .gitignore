@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Downloaded market data: large, and NSE does not allow redistribution
+data_cache/
