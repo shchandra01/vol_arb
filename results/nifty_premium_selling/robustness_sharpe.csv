@@ -1,0 +1,15 @@
+,weekly iron condor,weekly put spread,monthly iron condor,monthly put spread
+base case,-0.70887,-0.54253,-0.31794,0.53835
+no costs at all,-0.42566,-0.28929,-0.13712,0.71745
+"taxes and fees, no slippage",-0.46691,-0.32226,-0.15458,0.70198
+double slippage,-0.94178,-0.75134,-0.47114,0.37731
+triple slippage,-1.16372,-0.94830,-0.61281,0.22078
+trade one day after the signal,-0.23990,0.26833,-0.26921,0.34995
+one-lot account (Rs 15 lakh),-0.86199,-0.65050,-0.35577,0.51162
+sell 10 delta,-0.80783,-0.86935,-0.17808,0.59656
+sell 15 delta,-0.90907,-0.75729,-0.15913,0.78777
+sell 30 delta,-0.42437,-0.52017,0.09945,0.43099
+closer wings (10 delta),-0.70541,-0.47887,-0.36717,0.39400
+no wings (unlimited risk),-0.43726,-0.52139,-0.05679,0.49178
+profit target only,-0.60704,-0.10254,-0.33975,0.03421
+stop loss only,-0.46512,-0.15663,-0.14436,0.85477

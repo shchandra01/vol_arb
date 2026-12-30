@@ -13,7 +13,8 @@ Volatility arbitrage exploits differences between implied volatility (from optio
   - Volatility mean reversion
   - Calendar spreads
   - Straddles and strangles
-- **Market data fetching** via yfinance
+- **Nifty premium-selling backtest** on NSE's own end-of-day option prices, with Indian taxes and fees
+- **Market data fetching** via yfinance, and NSE's daily F&O files
 - **Example scripts** demonstrating strategy usage
 
 ## Project Structure
@@ -25,16 +26,25 @@ vol_arb/
 │   │   ├── delta_neutral.py          # Delta-neutral volatility trading
 │   │   ├── vol_mean_reversion.py     # Mean reversion strategy
 │   │   ├── calendar_spread.py        # Calendar/time spreads
-│   │   └── straddle_strangle.py      # Straddle/strangle strategies
+│   │   ├── straddle_strangle.py      # Straddle/strangle strategies
+│   │   └── premium_selling.py        # Iron condors and put spreads on an index
+│   ├── backtest/
+│   │   ├── engine.py                 # End-of-day options backtest
+│   │   ├── costs.py                  # Indian taxes, fees, brokerage, slippage
+│   │   └── metrics.py                # Performance statistics
 │   ├── utils/
 │   │   ├── volatility.py             # Volatility calculations
 │   │   └── black_scholes.py          # Option pricing and Greeks
 │   ├── data/
-│   │   └── market_data.py            # Market data fetching
+│   │   ├── market_data.py            # Market data fetching
+│   │   ├── nse_bhavcopy.py           # NSE end-of-day F&O files: download and cache
+│   │   └── option_history.py         # Option chains, implied vol, settlement levels
 │   └── examples/
 │       ├── example_volatility_comparison.py
 │       ├── example_straddle_strategy.py
-│       └── example_calendar_spread.py
+│       ├── example_calendar_spread.py
+│       └── nifty_premium_selling.py
+├── results/                          # Output of the Nifty backtest
 ├── requirements.txt
 ├── LICENSE
 └── README.md
@@ -218,6 +228,50 @@ strategy.enter_long_strangle(
 )
 ```
 
+### 5. Defined-Risk Premium Selling on the Nifty
+
+Sells index option premium and buys further out-of-the-money options as crash cover,
+so the most a trade can lose is known when it is opened.
+
+```bash
+python -m vol_arb.examples.nifty_premium_selling --download
+```
+
+The first run downloads NSE's daily files from 2008 (about 20 minutes, 4 requests a
+second) into `data_cache/`, which is not committed. Later runs reuse them and take
+about a minute.
+
+**Result:** five of the eight versions tested lost money, even before trading costs. The
+best one, a monthly put spread closed early, made 1.2% a year above cash.
+[RESULTS.md](results/nifty_premium_selling/RESULTS.md) has the details.
+
+**Rules** (`PremiumSellingConfig`):
+- On expiry day, move into the next weekly or monthly expiry at the close
+- Sell the 20-delta put (and call, for an iron condor), buy the 5-delta option beyond it
+- "Managed" closes at half the maximum profit or at a loss of twice the credit, checked
+  once a day at the close. "Held to expiry" waits for cash settlement
+
+**Assumptions to know about:**
+- Trades happen at NSE closing prices plus slippage. Slippage is assumed, not measured:
+  1% of premium per leg, at least 0.25 points, and more when volatility is above 15%
+- Today's taxes and fees apply to the whole history (`IndianOptionCosts`)
+- Rs 1 of Nifty options per Rs 1 of capital, no rounding to whole lots
+- Interest on the capital is left out, so returns are over and above cash
+
+```python
+from vol_arb.backtest import PremiumSellingBacktest, performance
+from vol_arb.data.nse_bhavcopy import NSEBhavcopy
+from vol_arb.data.option_history import OptionHistory
+from vol_arb.strategies.premium_selling import PremiumSellingConfig, PremiumSellingStrategy
+
+history = OptionHistory(NSEBhavcopy().load("2019-02-01", "2026-12-29"))
+strategy = PremiumSellingStrategy(PremiumSellingConfig(structure="iron_condor", cycle="weekly"))
+result = PremiumSellingBacktest(history).run(strategy)
+
+print(performance(result.daily["return"]))
+print(result.trades[["entry", "exit", "legs", "net_points", "exit_reason"]].tail())
+```
+
 ## Volatility Calculations
 
 The framework includes multiple volatility estimators:
@@ -341,6 +395,16 @@ This framework is designed for educational and research purposes. Always:
 - Consider transaction costs and slippage
 - Test strategies thoroughly with historical data
 - Use proper risk management
+
+## Tests
+
+```bash
+pytest vol_arb/tests
+```
+
+The backtest is tested against made-up markets where the right answer is known: fairly
+priced options must earn nothing, daily profits must add up to each trade's result, and
+changing later prices must not change earlier trades.
 
 ## Contributing
 
