@@ -175,8 +175,45 @@ def test_contract_is_followed_when_the_exchange_moves_its_expiry():
     old, new = pd.Timestamp("2020-01-09"), pd.Timestamp("2020-01-08")
     moved = data[~((data["expiry"] == old) & (data["date"] > new))].copy()
     moved.loc[(moved["expiry"] == old) & (moved["date"] >= "2020-01-06"), "expiry"] = new
+    level = data.loc[(data["kind"] == "FUT") & (data["date"] == new), "close"].iloc[0]
+    moved.loc[(moved["expiry"] == new) & (moved["date"] == new), ["settle", "underlying"]] = [0, level]
     trade = run(moved, **HOLD).trades.iloc[0]
     assert trade["expiry"] == new and trade["exit_reason"] == "expiry"
+    assert trade["index_at_exit"] == level
+
+
+def test_contract_labelled_with_a_holiday_expires_the_session_before():
+    """As on 29 April 2009, when the 30th became an election holiday."""
+    data = make_market(days=12)
+    label, before = pd.Timestamp("2020-01-09"), pd.Timestamp("2020-01-08")
+    data = data[data["date"] != label].copy()
+    level = data.loc[(data["kind"] == "FUT") & (data["date"] == before), "close"].iloc[0]
+    last = (data["expiry"] == label) & (data["date"] == before) & (data["kind"] == "OPT")
+    data.loc[last, ["settle", "underlying"]] = [0.0, level]
+    trade = run(data, **HOLD).trades.iloc[0]
+    assert (trade["exit"], trade["exit_reason"]) == (before, "expiry")
+    assert trade["index_at_exit"] == level
+
+
+@pytest.mark.parametrize("cycle", ["weekly", "monthly"])
+def test_settles_at_the_exchanges_level_even_when_the_index_closed_elsewhere(cycle):
+    """On 29 Dec 2026 options settled at 25,177.65 and the index closed at 25,274.85."""
+    data = make_market(days=70, settlement_gap=-97.2)
+    index = data[data["kind"] == "FUT"].groupby("date")["close"].first()
+    for _, trade in run(data, cycle=cycle, **HOLD).trades.iterrows():
+        assert trade["index_at_exit"] == pytest.approx(index[trade["expiry"]] - 97.2)
+
+
+def test_settlement_level_prefers_the_future_to_the_index_close():
+    """Older files print 0 for expiring options, and weekly expiries have no future."""
+    data = make_market(days=70)
+    weekly, monthly = pd.Timestamp("2020-01-23"), pd.Timestamp("2020-01-30")
+    expiring = (data["kind"] == "FUT") & (data["date"] == monthly) & (data["expiry"] == monthly)
+    data.loc[expiring, "settle"] += 12.5
+    history = OptionHistory(data, rate=0.0)
+    index = data[data["kind"] == "FUT"].groupby("date")["close"].first()
+    assert history.settlement(monthly) == pytest.approx(index[monthly] + 12.5)
+    assert history.settlement(weekly) == pytest.approx(index[weekly])
 
 
 def test_missing_expiry_day_is_an_error_not_a_guess():
@@ -192,13 +229,16 @@ def test_missing_session_is_detected():
     assert gap == [(pd.Timestamp("2020-01-06"), pd.Timestamp("2020-01-08"))]
 
 
-def test_untraded_contract_is_valued_at_the_exchange_settlement():
+@pytest.mark.parametrize("contracts", [0.0, 5000.0])
+def test_stale_close_is_not_a_price(contracts):
+    """Untraded, or traded only early in the day: close and settlement then differ."""
     data = make_market(days=3)
     pick = (data["strike"] == 20500) & (data["option_type"] == "CE")
     fair = data.loc[pick, "close"].copy()
-    data.loc[pick, ["contracts", "close"]] = [0.0, 999.0]  # stale close
+    data.loc[pick, ["contracts", "close"]] = [contracts, 999.0]
     history = OptionHistory(data, rate=0.0)
     chain = history.chain(history.days[0], history.expiries(history.days[0])[1])
+    assert np.isnan(chain.price[CALL][chain.strikes == 20500][0])
     assert chain.mark(20500, CALL).source == "settlement"
     assert chain.mark(20500, CALL).price in fair.to_numpy()
     assert chain.mark(20525, CALL).source == "model"

@@ -124,7 +124,7 @@ class PremiumSellingBacktest:
         if self.execution_lag:
             expiry = history.follow_expiry(expiry, days[opened - self.execution_lag], days[opened])
         chain = history.chain(days[opened], expiry)
-        value, prices, untraded = self._value(chain, legs)
+        value, prices, stale = self._value(chain, legs)
         credit = -value
         if credit <= 0:
             return None, [], "no net credit"
@@ -155,7 +155,7 @@ class PremiumSellingBacktest:
 
             chain = history.chain(day, expiry)
             new_value, prices, missing = self._value(chain, legs)
-            untraded += missing
+            stale += missing
             cost = 0.0
             if exit_index is None:
                 reason = strategy.exit_reason(credit, credit + new_value)
@@ -188,16 +188,16 @@ class PremiumSellingBacktest:
             "net_points": gross - total_cost,
             "units": units, "net_rupees": (gross - total_cost) * units,
             "return": (gross - total_cost) * units / equity,
-            "untraded_marks": untraded,
+            "stale_marks": stale,
         }
         return trade, flows, ""
 
     @staticmethod
     def _value(chain, legs: Sequence[Leg]) -> Tuple[float, List[float], int]:
-        """Value per unit of the position, leg prices, and legs that did not trade."""
+        """Value per unit of the position, leg prices, and legs without a live price."""
         marks = [chain.mark(leg.strike, leg.option_type) for leg in legs]
         value = sum(leg.side * mark.price for leg, mark in zip(legs, marks))
-        return value, [m.price for m in marks], sum(m.source != "traded" for m in marks)
+        return value, [m.price for m in marks], sum(m.source != "live" for m in marks)
 
     @staticmethod
     def _charge(spent: Dict[str, float], costs: Sequence[Dict[str, float]]) -> float:

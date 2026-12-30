@@ -35,6 +35,7 @@ def make_market(
     step: float = 50.0,
     reach: float = 0.12,
     seed: int = 0,
+    settlement_gap: Optional[float] = None,
 ) -> pd.DataFrame:
     """
     Build end-of-day rows in the loader's columns.
@@ -52,6 +53,9 @@ def make_market(
         step: Distance between strikes
         reach: Strikes span this fraction either side of the starting level
         seed: Random seed
+        settlement_gap: None copies the older files, which print 0 as the settlement
+            price of expiring options. A number copies the 2026 files, which print the
+            settlement level, here that many points away from the index close
 
     Returns:
         One row per contract per day. Rates and dividends are zero
@@ -63,7 +67,8 @@ def make_market(
     calendar = pd.bdate_range(start, periods=len(path))
     weekly, monthly = expiry_calendar(calendar[0], calendar[-1], weekday)
     columns = {name: [] for name in ("date", "kind", "expiry", "strike", "option_type",
-                                     "close", "settle", "open_interest", "change_in_oi")}
+                                     "close", "settle", "open_interest", "change_in_oi",
+                                     "underlying")}
 
     def add(size: int, **values) -> None:
         for name, value in values.items():
@@ -76,15 +81,19 @@ def make_market(
         for expiry in listed:
             years = (expiry - day).days / 365.0
             key = dict(date=day.to_datetime64(), expiry=expiry.to_datetime64())
+            final = level + (settlement_gap or 0.0)
             for kind, code in (("call", "CE"), ("put", "PE")):
                 price = black76_price(level, strikes, years, 0.0, implied_vol, kind)
-                # On expiry day the exchange prints the index as settlement price
+                settle = price
+                if expiry == day:
+                    settle = 0.0 if settlement_gap is None else final
                 add(strikes.size, **key, kind="OPT", strike=strikes, option_type=code,
-                    close=price, settle=level if expiry == day else price,
-                    open_interest=np.nan, change_in_oi=np.nan)
+                    close=price, settle=settle, open_interest=np.nan, change_in_oi=np.nan,
+                    underlying=level if expiry == day else np.nan)
             if expiry in monthly:  # as on NSE, weekly expiries have no future
-                add(1, **key, kind="FUT", strike=0.0, option_type="", close=level, settle=level,
+                add(1, **key, kind="FUT", strike=0.0, option_type="", close=level,
+                    settle=final if expiry == day else level, underlying=np.nan,
                     open_interest=1000.0 + 10.0 * n, change_in_oi=10.0)
     rows = pd.DataFrame({name: np.concatenate(parts) for name, parts in columns.items()})
     rows["symbol"], rows["contracts"] = "NIFTY", 1000.0
-    return rows.reindex(columns=COLUMNS).astype({"underlying": float, "lot_size": float})
+    return rows.reindex(columns=COLUMNS).astype({"lot_size": float})

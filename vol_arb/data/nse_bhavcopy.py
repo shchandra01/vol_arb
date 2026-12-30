@@ -12,11 +12,16 @@ columns, one row per contract per day:
     'PE' or ''), open, high, low, close, settle, contracts, open_interest,
     change_in_oi, underlying, lot_size
 
-`underlying` and `lot_size` exist only in the newer layout and are NaN before it.
+Three things about these files that are easy to get wrong:
 
-A contract that did not trade still has a row. Its `close` is then a stale or
-theoretical number, not a price anyone could have dealt at, so always check
-`contracts > 0` before treating `close` as a price.
+- A contract that did not trade still has a row, with a stale or theoretical
+  `close`. One that last traded early in the day also has a stale `close`, and its
+  `settle` then differs. Only `contracts > 0` with `close == settle` is a live price.
+- On expiry day, `settle` of an expiring option is the index level it settled at in
+  recent files, and 0 in older ones.
+- `underlying`, the index close, exists only in the newer layout. For older expiry
+  days without a printed settlement level it is filled in here from NSE's daily
+  index file. Since 2026 the settlement level can differ from the index close.
 """
 
 import io
@@ -62,6 +67,8 @@ _OLD_LAYOUT = {
     "CHG_IN_OI": "change_in_oi",
 }
 
+_MISSPELT = {"OPTIONTYPE": "OPTION_TYP"}  # in the file of 5 February 2008
+
 _NEW_LAYOUT = {
     "TradDt": "date", "TckrSymb": "symbol", "FinInstrmTp": "kind",
     "XpryDt": "expiry", "StrkPric": "strike", "OptnTp": "option_type",
@@ -69,6 +76,12 @@ _NEW_LAYOUT = {
     "SttlmPric": "settle", "TtlTradgVol": "contracts", "OpnIntrst": "open_interest",
     "ChngInOpnIntrst": "change_in_oi", "UndrlygPric": "underlying",
     "NewBrdLotQty": "lot_size",
+}
+
+# How the daily index file names each index. The Nifty was renamed twice.
+_INDEX_NAMES = {
+    "NIFTY": ("nifty 50", "cnx nifty", "s&p cnx nifty"),
+    "BANKNIFTY": ("nifty bank", "cnx bank", "bank nifty"),
 }
 
 _KINDS = {
@@ -102,6 +115,21 @@ def bhavcopy_url(day: DateLike, new_layout: Optional[bool] = None) -> str:
             f"fo{day:%d}{month}{day:%Y}bhav.csv.zip")
 
 
+def index_file_url(day: DateLike) -> str:
+    """Archive URL of one day's index closes. Available from 2012."""
+    return f"{ARCHIVE}/indices/ind_close_all_{pd.Timestamp(day):%d%m%Y}.csv"
+
+
+def parse_index_close(content: bytes, symbol: str) -> float:
+    """Read one index's official close from the daily index file, NaN if absent."""
+    table = pd.read_csv(io.BytesIO(content))
+    table.columns = [str(c).strip() for c in table.columns]
+    names = table["Index Name"].astype(str).str.strip().str.lower()
+    row = table[names.isin(_INDEX_NAMES.get(symbol, ()))]
+    closes = pd.to_numeric(row["Closing Index Value"], errors="coerce")
+    return float(closes.iloc[0]) if len(closes) else float("nan")
+
+
 def parse_bhavcopy(zipped: bytes, symbols: Sequence[str] = ("NIFTY",)) -> pd.DataFrame:
     """
     Read one zipped bhavcopy, in either layout, into the common columns.
@@ -122,7 +150,7 @@ def parse_bhavcopy(zipped: bytes, symbols: Sequence[str] = ("NIFTY",)) -> pd.Dat
     wanted = [f",{symbol},".encode() for symbol in symbols]
     kept = [line for line in lines if any(w in line for w in wanted)]
     raw = pd.read_csv(io.BytesIO(b"\n".join([header, *kept])), skipinitialspace=True)
-    raw.columns = [str(c).strip() for c in raw.columns]
+    raw.columns = [_MISSPELT.get(str(c).strip(), str(c).strip()) for c in raw.columns]
 
     layout = _NEW_LAYOUT if "TckrSymb" in raw.columns else _OLD_LAYOUT
     missing = [c for c in layout if c not in raw.columns]
@@ -244,7 +272,8 @@ class NSEBhavcopy:
         return self._local.session
 
     def _get(self, url: str) -> Optional[bytes]:
-        """Return the zip, None if the archive has no such file, or raise."""
+        """Return the file, None if the archive has no such file, or raise."""
+        expected = b"PK" if url.endswith(".zip") else b"Index Name"
         import requests
         problem = ""
         for attempt in range(self.max_attempts):
@@ -258,13 +287,13 @@ class NSEBhavcopy:
             except requests.exceptions.RequestException as error:
                 problem = type(error).__name__
                 continue
-            if reply.status_code == 200 and reply.content[:2] == b"PK":
+            if reply.status_code == 200 and reply.content.startswith(expected):
                 return reply.content
             if reply.status_code == 404:
                 return None
             if reply.status_code in (401, 403):
                 raise BhavcopyAccessError(f"HTTP {reply.status_code} for {url}")
-            problem = f"HTTP {reply.status_code}, {len(reply.content)} bytes, not a zip"
+            problem = f"HTTP {reply.status_code}, {len(reply.content)} bytes of something else"
         raise RuntimeError(f"{problem} after {self.max_attempts} attempts")
 
     def fetch_day(self, day: DateLike) -> str:
@@ -296,6 +325,7 @@ class NSEBhavcopy:
         dates = frame["date"].unique()
         if len(dates) != 1 or pd.Timestamp(dates[0]) != day:
             raise ValueError(f"file for {day:%Y-%m-%d} holds dates {list(dates)}")
+        self._add_index_close(frame, day)
         for symbol in self.symbols:
             path = self._path(day, symbol)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -303,6 +333,22 @@ class NSEBhavcopy:
             frame[frame["symbol"] == symbol].reset_index(drop=True).to_parquet(partial)
             partial.rename(path)
         return "downloaded"
+
+    def _add_index_close(self, frame: pd.DataFrame, day: pd.Timestamp) -> None:
+        """Fill `underlying` on expiry days whose file gives no settlement level."""
+        content = None
+        for symbol in self.symbols:
+            options = frame[(frame["symbol"] == symbol) & (frame["kind"] == "OPT")]
+            # Recognised by its settlement prices being 0, not by the date on the
+            # label, which can be a holiday (see OptionHistory).
+            expiring = options[options["expiry"] == options["expiry"].min()]
+            if expiring.empty or expiring["underlying"].notna().any() \
+                    or (expiring["settle"] > 0).any():
+                continue
+            if content is None:
+                content = self._get(index_file_url(day)) or b""
+            if content:
+                frame.loc[expiring.index, "underlying"] = parse_index_close(content, symbol)
 
     def download(
         self,

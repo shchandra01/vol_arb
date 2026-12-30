@@ -32,15 +32,16 @@ class DataError(RuntimeError):
 class Mark(NamedTuple):
     """Price used to value a leg, and where it came from."""
     price: float
-    source: str  # 'traded', 'settlement' or 'model'
+    source: str  # 'live', 'settlement' or 'model'
 
 
 class ExpiryChain:
     """
     Every strike of one expiry at one day's close.
 
-    `price` holds closing prices of contracts that traded that day and NaN for the
-    rest. `settle` is the exchange's own daily value, which exists either way.
+    `price` holds the closing prices one could have dealt at: contracts that were
+    trading into the close. It is NaN for the rest, including contracts whose last
+    trade was hours old. `settle` is the exchange's own daily value for every strike.
     """
 
     def __init__(
@@ -108,13 +109,13 @@ class ExpiryChain:
 
     def mark(self, strike: float, option_type: str) -> Mark:
         """
-        Value one contract: its closing price if it traded, else the exchange's
-        settlement value, else a model price off the rest of the smile.
+        Value one contract: its closing price if it was trading into the close,
+        else the exchange's settlement value, else a model price off the smile.
         """
         i = int(np.searchsorted(self.strikes, strike))
         if i < self.strikes.size and self.strikes[i] == strike:
             if np.isfinite(self.price[option_type][i]):
-                return Mark(float(self.price[option_type][i]), "traded")
+                return Mark(float(self.price[option_type][i]), "live")
             if self.settle[option_type][i] > 0:
                 return Mark(float(self.settle[option_type][i]), "settlement")
         strikes, vols = self.smile
@@ -123,6 +124,31 @@ class ExpiryChain:
         vol = np.interp(strike, strikes, vols)
         return Mark(float(black76_price(self.forward, strike, self.years, self.rate, vol,
                                         _NAMES[option_type])), "model")
+
+
+def _expire_before_holidays(data: pd.DataFrame) -> pd.DataFrame:
+    """
+    Give contracts labelled with a holiday the day they really expired.
+
+    A contract whose expiry turns out to be a holiday expires on the session before.
+    NSE usually corrects the label but not always: the 30 April 2009 contracts kept
+    theirs although that day became an election holiday and they expired on the 29th.
+
+    The label is only changed if the earlier session shows what every expiry day
+    shows: one settlement value, or 0, for all strikes. A date that is absent because
+    its file is missing fails that test and stays, so the backtest will stop on it.
+    """
+    days = np.sort(data["date"].unique())
+    labels = pd.DatetimeIndex(data["expiry"].unique())
+    labels = labels[(labels > days[0]) & (labels <= days[-1]) & ~labels.isin(days)]
+    actual = {}
+    for label in labels:
+        before = days[np.searchsorted(days, label.to_datetime64()) - 1]
+        settle = data.loc[(data["date"] == before) & (data["expiry"] == label)
+                          & (data["kind"] == "OPT"), "settle"]
+        if len(settle) and settle[settle > 0].nunique() <= 1:
+            actual[label] = pd.Timestamp(before)
+    return data.assign(expiry=data["expiry"].replace(actual)) if actual else data
 
 
 class OptionHistory:
@@ -145,6 +171,7 @@ class OptionHistory:
         if data["symbol"].nunique() != 1:
             raise ValueError("OptionHistory needs exactly one symbol")
         self.rate = rate
+        data = _expire_before_holidays(data)
         options = data[data["kind"] == "OPT"].sort_values(
             ["date", "expiry", "strike"], kind="stable")
         self._strike = options["strike"].to_numpy(float)
@@ -196,10 +223,13 @@ class OptionHistory:
                 side = self._is_call[rows] == (option_type == CALL)
                 at = np.searchsorted(strikes, self._strike[rows][side])
                 traded = self._contracts[rows][side]
-                close = self._close[rows][side]
+                close, official = self._close[rows][side], self._settle[rows][side]
+                # On expiry day `settle` is the index level or 0, so it says nothing
+                # about whether the close is fresh.
+                fresh = np.isclose(close, official) | (day == expiry)
                 for target, values in (
-                    (price, np.where((traded > 0) & (close > 0), close, np.nan)),
-                    (settle, self._settle[rows][side]),
+                    (price, np.where((traded > 0) & (close > 0) & fresh, close, np.nan)),
+                    (settle, official),
                     (contracts, traded),
                 ):
                     column = np.full(strikes.size, 0.0 if target is contracts else np.nan)
@@ -267,33 +297,32 @@ class OptionHistory:
         return moved[0]
 
     def settlement(self, expiry: pd.Timestamp) -> float:
-        """Index level an expiry was settled at, from the expiry day's own file."""
+        """Index level the exchange settled an expiry at."""
         return self.settlement_sources(expiry)[0][1]
 
     def settlement_sources(self, expiry: pd.Timestamp) -> List[Tuple[str, float]]:
         """
-        Every reading of the final settlement level available on expiry day, best
-        first: the index close printed in the newer files, the final settlement of
-        the future expiring that day, the single value the exchange prints as the
-        settlement price of every expiring option, then put-call parity.
+        Every official reading of the final settlement level, best first:
+
+        1. the one value printed as the settlement price of all expiring options
+        2. the final settlement price of the future expiring the same day
+        3. the index close. It was the settlement level by rule while the files
+           lacked (1), but in 2026 the two started to differ
         """
         if not self.has_chain(expiry, expiry):
             raise DataError(f"no file for expiry day {expiry:%Y-%m-%d}")
         rows = self._rows[expiry, expiry]
         found = []
-        underlying = self._underlying[rows]
-        if np.nanmax(underlying, initial=0) > 0:
-            found.append(("index close", float(np.nanmedian(underlying))))
-        future = self._future.get((expiry, expiry), (np.nan, np.nan))[1]
-        if future > 0:
-            found.append(("future", float(future)))
         printed = self._settle[rows]
         printed = printed[printed > 0]
         if printed.size and np.ptp(printed) == 0:
-            found.append(("option settlement", float(printed[0])))
-        parity = self.chain(expiry, expiry).forward
-        if np.isfinite(parity):
-            found.append(("parity", float(parity)))
+            found.append(("options", float(printed[0])))
+        future = self._future.get((expiry, expiry), (np.nan, np.nan))[1]
+        if future > 0:
+            found.append(("future", float(future)))
+        index_close = self._underlying[rows]
+        if np.nanmax(index_close, initial=0) > 0:
+            found.append(("index close", float(np.nanmax(index_close))))
         if not found:
             raise DataError(f"no settlement level for {expiry:%Y-%m-%d}")
         return found

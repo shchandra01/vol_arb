@@ -47,6 +47,12 @@ def test_old_layout_keeps_only_the_index():
     assert pd.isna(put["underlying"])
 
 
+def test_misspelt_heading_is_understood():
+    """NSE's file for 5 February 2008 says OPTIONTYPE."""
+    odd = parse_bhavcopy(zipped(OLD.replace("OPTION_TYP", "OPTIONTYPE")))
+    pd.testing.assert_frame_equal(odd, parse_bhavcopy(zipped(OLD)))
+
+
 def test_new_layout_gives_the_same_columns():
     frame = parse_bhavcopy(zipped(NEW))
     assert list(frame.columns) == COLUMNS
@@ -107,6 +113,22 @@ def test_download_caches_files_and_remembers_holidays(tmp_path):
     asked = len(session.calls)
     again = nse.download("2023-12-20", "2023-12-21")
     assert again.already_cached == 1 and len(session.calls) == asked
+
+
+def test_index_close_is_fetched_only_when_an_expiry_day_lacks_a_settlement_level(tmp_path):
+    index_file = (b"Index Name,Index Date,Open Index Value,Closing Index Value\n"
+                  b"Nifty 50,28-12-2023,21715,21778.70\nNifty Bank,28-12-2023,48000,48508.55\n")
+    expiry_day = OLD.replace("20-DEC-2023", "28-DEC-2023").replace("70.25,70.25", "70.25,0") \
+        .replace("610,585.4", "610,0")
+    session = FakeSession({"fo28DEC2023": FakeReply(200, zipped(expiry_day)),
+                           "fo20DEC2023": FakeReply(200, zipped(OLD)),
+                           "ind_close_all_28122023": FakeReply(200, index_file)})
+    nse = client(tmp_path, session)
+    assert not nse.download("2023-12-20", "2023-12-20").failed
+    assert not any("ind_close" in url for url in session.calls)
+    assert not nse.download("2023-12-28", "2023-12-28").failed
+    rows = nse.load("2023-12-28", "2023-12-28")
+    assert set(rows.loc[rows["kind"] == "OPT", "underlying"]) == {21778.70}
 
 
 def test_download_stops_when_refused(tmp_path):
