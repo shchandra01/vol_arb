@@ -52,8 +52,8 @@ COLUMNS = [
 # disaster-recovery drills with live trading. OptionHistory.missing_sessions()
 # reports any that this list lacks.
 WEEKEND_SESSIONS = [pd.Timestamp(d) for d in (
-    "2009-10-17", "2010-02-06", "2012-01-07", "2012-03-03", "2012-09-08",
-    "2012-11-11", "2013-05-11", "2013-11-03", "2014-03-22", "2015-02-28",
+    "2009-10-17", "2010-02-06", "2012-01-07", "2012-03-03", "2012-04-28",
+    "2012-09-08", "2012-11-11", "2013-05-11", "2013-11-03", "2014-03-22", "2015-02-28",
     "2016-10-30", "2019-10-27", "2020-02-01", "2020-11-14", "2023-11-12",
     "2024-01-20", "2024-03-02", "2024-05-18", "2025-02-01", "2026-02-01",
     "2026-11-08",
@@ -179,11 +179,14 @@ def parse_bhavcopy(zipped: bytes, symbols: Sequence[str] = ("NIFTY",)) -> pd.Dat
 
 
 def _to_day(values: pd.Series) -> pd.Series:
-    """Parse '2024-07-08' or '26-Mar-2020' style dates."""
+    """Parse '2024-07-08', '26-Mar-2020' or, on 14 May 2012 only, '14-May-12'."""
     text = values.astype(str).str.strip()
     if text.empty:
         return pd.to_datetime(text)
-    style = "%Y-%m-%d" if text.iloc[0][:4].isdigit() else "%d-%b-%Y"
+    if text.iloc[0][:4].isdigit():
+        style = "%Y-%m-%d"
+    else:
+        style = "%d-%b-%Y" if len(text.iloc[0].split("-")[-1]) == 4 else "%d-%b-%y"
     return pd.to_datetime(text, format=style)
 
 

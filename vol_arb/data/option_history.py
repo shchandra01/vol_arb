@@ -126,28 +126,30 @@ class ExpiryChain:
                                         _NAMES[option_type])), "model")
 
 
-def _expire_before_holidays(data: pd.DataFrame) -> pd.DataFrame:
+def _correct_holiday_expiries(data: pd.DataFrame) -> pd.DataFrame:
     """
-    Give contracts labelled with a holiday the day they really expired.
+    Give contracts labelled with a closed day the day they really expired.
 
-    A contract whose expiry turns out to be a holiday expires on the session before.
-    NSE usually corrects the label but not always: the 30 April 2009 contracts kept
-    theirs although that day became an election holiday and they expired on the 29th.
+    NSE usually corrects the label when an expiry turns out to be a holiday, but not
+    always. The 30 April 2009 contracts kept theirs and expired a session early. The
+    27 November 2008 contracts kept theirs and expired a session late, because the
+    market was shut at short notice on the 27th.
 
-    The label is only changed if the earlier session shows what every expiry day
-    shows: one settlement value, or 0, for all strikes. A date that is absent because
-    its file is missing fails that test and stays, so the backtest will stop on it.
+    The real day is the last session that lists the label, if it shows what every
+    expiry day shows: one settlement value, or 0, for all strikes. A date that is
+    absent because its file is missing fails that test and keeps its label, so the
+    backtest will stop on it.
     """
-    days = np.sort(data["date"].unique())
+    days = pd.DatetimeIndex(data["date"].unique())
     labels = pd.DatetimeIndex(data["expiry"].unique())
-    labels = labels[(labels > days[0]) & (labels <= days[-1]) & ~labels.isin(days)]
+    labels = labels[(labels > days.min()) & (labels <= days.max()) & ~labels.isin(days)]
+    listed = data[data["expiry"].isin(labels) & (data["kind"] == "OPT")]
     actual = {}
-    for label in labels:
-        before = days[np.searchsorted(days, label.to_datetime64()) - 1]
-        settle = data.loc[(data["date"] == before) & (data["expiry"] == label)
-                          & (data["kind"] == "OPT"), "settle"]
-        if len(settle) and settle[settle > 0].nunique() <= 1:
-            actual[label] = pd.Timestamp(before)
+    for label, rows in listed.groupby("expiry"):
+        last = rows["date"].max()
+        settle = rows.loc[rows["date"] == last, "settle"]
+        if settle[settle > 0].nunique() <= 1:
+            actual[label] = last
     return data.assign(expiry=data["expiry"].replace(actual)) if actual else data
 
 
@@ -171,7 +173,7 @@ class OptionHistory:
         if data["symbol"].nunique() != 1:
             raise ValueError("OptionHistory needs exactly one symbol")
         self.rate = rate
-        data = _expire_before_holidays(data)
+        data = _correct_holiday_expiries(data)
         options = data[data["kind"] == "OPT"].sort_values(
             ["date", "expiry", "strike"], kind="stable")
         self._strike = options["strike"].to_numpy(float)
@@ -255,6 +257,10 @@ class OptionHistory:
 
         Returns:
             (entry day, expiry) pairs whose expiry falls inside the history
+
+        Raises:
+            DataError: A roll is missing. Each should start when the last one ended,
+                give or take the few days by which NSE re-dates live contracts
         """
         pairs = []
         for day in self.days:
@@ -273,6 +279,9 @@ class OptionHistory:
             else:
                 raise ValueError("cycle must be 'weekly' or 'monthly'")
             if target is not None and target <= self.days[-1]:
+                if pairs and (day - pairs[-1][1]).days > 4:
+                    raise DataError(f"no {cycle} roll found between {pairs[-1][1]:%Y-%m-%d} "
+                                    f"and {day:%Y-%m-%d}")
                 pairs.append((day, target))
         return pairs
 
@@ -349,7 +358,9 @@ class OptionHistory:
         Pairs of neighbouring days with a trading session missing between them.
 
         Each file states the change in open interest since the previous session, so
-        today's open interest less today's change must equal yesterday's figure.
+        today's open interest less today's change must equal yesterday's figure. A
+        0.1% difference is let through: NSE restated the figures slightly on 12
+        January 2026, while the real gaps are off by 5% or more.
         """
         columns = ["date", "expiry", "open_interest", "change_in_oi"]
         rows = self.futures[columns].copy()
@@ -359,6 +370,6 @@ class OptionHistory:
             a = rows[rows["date"] == earlier].set_index("expiry")["open_interest"]
             b = rows[rows["date"] == later].set_index("expiry")["before"]
             both = pd.concat([a, b], axis=1, join="inner").dropna()
-            if len(both) and not np.isclose(both.iloc[:, 0], both.iloc[:, 1]).any():
+            if len(both) and not np.isclose(both.iloc[:, 0], both.iloc[:, 1], rtol=1e-3).any():
                 gaps.append((earlier, later))
         return gaps

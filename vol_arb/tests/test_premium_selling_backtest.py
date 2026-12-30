@@ -195,6 +195,19 @@ def test_contract_labelled_with_a_holiday_expires_the_session_before():
     assert trade["index_at_exit"] == level
 
 
+def test_contract_labelled_with_a_closed_day_can_expire_the_session_after():
+    """As on 28 November 2008, when the market was shut at short notice on the 27th."""
+    data = make_market(days=12)
+    label, before, after = pd.to_datetime(["2020-01-09", "2020-01-08", "2020-01-10"])
+    level = data.loc[(data["kind"] == "FUT") & (data["date"] == after), "close"].iloc[0]
+    late = data[(data["expiry"] == label) & (data["date"] == before) & (data["kind"] == "OPT")]
+    late = late.assign(date=after, settle=0.0, underlying=level)
+    trades = run(pd.concat([data[data["date"] != label], late]), **HOLD).trades
+    assert (trades["exit"][0], trades["exit_reason"][0]) == (after, "expiry")
+    assert trades["index_at_exit"][0] == level
+    assert trades["entry"][1] == after
+
+
 @pytest.mark.parametrize("cycle", ["weekly", "monthly"])
 def test_settles_at_the_exchanges_level_even_when_the_index_closed_elsewhere(cycle):
     """On 29 Dec 2026 options settled at 25,177.65 and the index closed at 25,274.85."""
@@ -220,6 +233,14 @@ def test_missing_expiry_day_is_an_error_not_a_guess():
     data = make_market(days=12)
     with pytest.raises(DataError):
         run(data[data["date"] != "2020-01-09"], **HOLD)
+
+
+@pytest.mark.parametrize("cycle, lost", [("weekly", "2020-01-23"), ("monthly", "2020-02-27")])
+def test_a_lost_roll_is_an_error_not_a_quiet_gap(cycle, lost):
+    data = make_market(days=95)
+    data = data[~((data["date"] == lost) & (data["expiry"] == lost))]
+    with pytest.raises(DataError, match="no .* roll"):
+        OptionHistory(data).schedule(cycle)
 
 
 def test_missing_session_is_detected():

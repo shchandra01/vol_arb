@@ -124,6 +124,46 @@ def yearly_table(results: List[BacktestResult], index: pd.Series) -> pd.DataFram
                          for name, returns in columns.items()})
 
 
+def growth_chart(results: List[BacktestResult], path: Path) -> None:
+    """Growth of Rs 100 for each strategy, managed against held to expiry."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, quiet, accent, rest, line = "#191919", "#666666", "#257de0", "#a3a3a3", "#e4e4e4"
+    names = list(dict.fromkeys(r.label.split(",")[0] for r in results))
+    rows = (len(names) + 1) // 2
+    figure, axes = plt.subplots(rows, 2, figsize=(10, 3.1 * rows), sharey=True, squeeze=False)
+    for axis, name in zip(axes.flat, names):
+        for result in results:
+            if not result.label.startswith(name + ","):
+                continue
+            managed = result.label.endswith("managed")
+            growth = 100 * (1 + result.daily["return"]).cumprod()
+            axis.plot(growth.index, growth, lw=2 if managed else 1.5, zorder=3 if managed else 2,
+                      color=accent if managed else rest,
+                      label="Managed daily" if managed else "Held to expiry")
+        axis.axhline(100, color=quiet, lw=0.8, zorder=1)
+        axis.set_title(f"{name.capitalize()}, from {growth.index[0]:%b %Y}", loc="left",
+                       fontsize=11, color=ink)
+        axis.grid(axis="y", color=line, lw=0.8)
+        axis.set_axisbelow(True)
+        axis.tick_params(colors=quiet, labelsize=9, length=0, labelleft=True)
+        for side in ("top", "right", "left"):
+            axis.spines[side].set_visible(False)
+        axis.spines["bottom"].set_color(line)
+    for axis in axes.flat[len(names):]:
+        axis.set_visible(False)
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    figure.suptitle("Growth of Rs 100 over and above cash, after costs", x=0.01, ha="left",
+                    fontsize=13, color=ink)
+    figure.legend(handles, labels, loc="upper right", ncols=2, frameon=False, fontsize=10,
+                  labelcolor=quiet)
+    figure.tight_layout()
+    figure.savefig(path, dpi=160)
+    plt.close(figure)
+
+
 def main(arguments: Optional[List[str]] = None) -> None:
     """Download if asked, run everything, and write the tables to a folder."""
     parser = argparse.ArgumentParser(description="Backtest defined-risk Nifty premium selling")
@@ -148,19 +188,23 @@ def main(arguments: Optional[List[str]] = None) -> None:
     index = history.futures_returns()
     print(f"{len(history.days)} trading days, {history.days[0]:%d %b %Y} to {history.days[-1]:%d %b %Y}")
 
-    jobs = [(variant, {}) for variant in VARIANTS]
-    checks = [(name, base) for name in CHECKS for base in MANAGED]
+    # Weekly Nifty options began in February 2019, so older ranges have monthly only.
+    cycles = [cycle for cycle in ("weekly", "monthly") if history.schedule(cycle)]
+    tested = [variant for variant in VARIANTS if variant.cycle in cycles]
+    bases = [base for base in MANAGED if base.cycle in cycles]
+    checks = [(name, base) for name in CHECKS for base in bases]
+    jobs = [(variant, {}) for variant in tested]
     jobs += [(replace(base, **CHECKS[name][0]), CHECKS[name][1]) for name, base in checks]
     results = run_all(history, jobs)
-    variants, checked = results[:len(VARIANTS)], results[len(VARIANTS):]
+    variants, checked = results[:len(tested)], results[len(tested):]
 
     output = Path(options.output)
     output.mkdir(parents=True, exist_ok=True)
     robustness = pd.DataFrame({
         base.label.replace(", managed", ""): {
             name: performance(result.daily["return"])["sharpe"]
-            for (name, tested), result in zip(checks, checked) if tested == base}
-        for base in MANAGED})
+            for (name, changed), result in zip(checks, checked) if changed == base}
+        for base in bases})
     tables = {
         "variants": variant_table(variants, index),
         "shocks": shock_table(variants, index),
@@ -173,6 +217,7 @@ def main(arguments: Optional[List[str]] = None) -> None:
         output / "trades.csv", index=False, float_format="%.4f")
     pd.DataFrame({r.label: r.daily["return"] for r in variants}).to_csv(
         output / "daily_returns.csv", float_format="%.7f")
+    growth_chart(variants, output / "growth.png")
 
     with pd.option_context("display.width", 200, "display.max_columns", 30, "display.precision", 3):
         print(tables["variants"][["years", "annual_return", "volatility", "sharpe", "sharpe_low",
@@ -180,7 +225,7 @@ def main(arguments: Optional[List[str]] = None) -> None:
                                   "trades", "win_rate", "t_stat"]])
         print("\nReturn through each shock\n", tables["shocks"])
         print("\nSharpe ratio when one thing changes\n", robustness)
-    print(f"\nTables written to {output}/")
+    print(f"\nTables and chart written to {output}/")
 
 
 def _print_progress(done: int, total: int) -> None:

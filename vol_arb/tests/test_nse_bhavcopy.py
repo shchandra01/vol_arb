@@ -53,6 +53,13 @@ def test_misspelt_heading_is_understood():
     pd.testing.assert_frame_equal(odd, parse_bhavcopy(zipped(OLD)))
 
 
+def test_two_digit_years_are_understood():
+    """NSE's file for 14 May 2012 writes 14-May-12."""
+    text = OLD.replace("-2023", "-23")
+    assert text != OLD
+    pd.testing.assert_frame_equal(parse_bhavcopy(zipped(text)), parse_bhavcopy(zipped(OLD)))
+
+
 def test_new_layout_gives_the_same_columns():
     frame = parse_bhavcopy(zipped(NEW))
     assert list(frame.columns) == COLUMNS
