@@ -24,7 +24,7 @@ Returns are after costs and over and above cash, at Rs 1 of Nifty options for ev
 
 ## What decided the result
 
-- **Selling calls lost money and selling puts made some.** The Nifty finished above the monthly call strike 25% of the time, while the option's price implied 19%. It finished below the put strike 15% of the time, against an implied 22%.
+- **Held to expiry, the calls lost money and the puts made some.** The Nifty finished above the monthly call strike 25% of the time, while the option's price implied 19%. It finished below the put strike 15% of the time, against an implied 22%.
 - **Taxes and fees hardly mattered.** At today's rates they took less than Rs 1 of every Rs 100 of premium. Assumed slippage took Rs 3 to 6.
 - **Closing early helped only the monthly put spread.** There it halved the volatility and the worst fall for about the same return. The other three earned less when managed.
 
