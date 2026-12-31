@@ -1,0 +1,13 @@
+version,stretch,trades,gross_per_100,t_stat
+"always sell Bank Nifty, hedged daily",below -1.5,33,-5.71222,-1.27966
+"always sell Bank Nifty, hedged daily",-1.5 to -0.5,63,-3.40942,-1.43405
+"always sell Bank Nifty, hedged daily",-0.5 to 0.5,63,0.67206,0.23874
+"always sell Bank Nifty, hedged daily",0.5 to 1.5,34,-2.97711,-0.85573
+"always sell Bank Nifty, hedged daily",above 1.5,8,1.73057,0.24770
+"always sell Bank Nifty, hedged daily",per standard deviation,201,1.25980,0.88727
+"always sell Bank Nifty, unhedged",below -1.5,33,-19.14179,-1.52244
+"always sell Bank Nifty, unhedged",-1.5 to -0.5,63,-19.95610,-2.99791
+"always sell Bank Nifty, unhedged",-0.5 to 0.5,63,-0.78204,-0.08704
+"always sell Bank Nifty, unhedged",0.5 to 1.5,34,-11.92519,-0.90545
+"always sell Bank Nifty, unhedged",above 1.5,8,2.64410,0.10461
+"always sell Bank Nifty, unhedged",per standard deviation,201,5.60944,1.26183

@@ -1,0 +1,9 @@
+,"stretched ratio, hedged daily","stretched ratio, unhedged","always sell Bank Nifty, hedged daily","always sell Bank Nifty, unhedged"
+"weekly iron condor, managed",0.10083,0.03520,0.06124,0.19137
+"weekly iron condor, held to expiry",0.00088,-0.02285,0.08375,0.07467
+"weekly put spread, managed",0.22083,0.04828,0.04256,0.23535
+"weekly put spread, held to expiry",0.17961,0.23480,-0.02180,0.12637
+"monthly iron condor, managed",0.00228,-0.05642,0.07271,0.08722
+"monthly iron condor, held to expiry",0.09948,-0.01043,-0.05139,0.07599
+"monthly put spread, managed",-0.02439,-0.17005,0.05646,0.03638
+"monthly put spread, held to expiry",0.15725,-0.02478,-0.11742,-0.01317

@@ -1,0 +1,5 @@
+version,sold,trades,win_rate,average_win,average_loss,worst_trade,t_stat,gross_per_100,costs_per_100,hedging_costs_per_100,net_per_100
+"stretched ratio, hedged daily",BANKNIFTY,66,0.25758,0.00306,-0.00628,-0.04311,-3.97595,-0.98057,10.95742,3.49542,-11.93799
+"stretched ratio, hedged daily",NIFTY,84,0.36905,0.00388,-0.00429,-0.05449,-1.47577,7.62419,11.28977,3.99982,-3.66557
+"stretched ratio, unhedged",BANKNIFTY,66,0.39394,0.01033,-0.00877,-0.04459,-0.65958,3.42944,7.40064,0.00000,-3.97120
+"stretched ratio, unhedged",NIFTY,84,0.57143,0.01105,-0.00495,-0.03269,3.06446,19.50845,7.00564,0.00000,12.50280

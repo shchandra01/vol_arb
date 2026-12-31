@@ -35,7 +35,7 @@ class VolatilityPairConfig:
     Entry and exit are the defaults that VolatilityMeanReversionStrategy already had. One
     year is the usual period for judging what is normal in pairs trading.
     """
-    rule: str = "stretched"         # or 'always', which sells the first index all the time
+    rule: str = "stretched"         # or 'always sell' or 'always buy' the first index
     hedge: bool = True              # keep each index delta-neutral with its own future
     entry: float = 1.5              # open this many standard deviations from the average
     exit: Optional[float] = 0.5     # close this near to it, None to hold until expiry
@@ -49,8 +49,8 @@ class VolatilityPairConfig:
     min_contracts: int = 100        # each option must have traded this much that day
 
     def __post_init__(self):
-        if self.rule not in ("stretched", "always"):
-            raise ValueError("rule must be 'stretched' or 'always'")
+        if self.rule not in ("stretched", "always sell", "always buy"):
+            raise ValueError("rule must be 'stretched', 'always sell' or 'always buy'")
         if self.match not in ("premium", "value"):
             raise ValueError("match must be 'premium' or 'value'")
         if self.exit is not None and not self.exit < self.entry:
@@ -61,8 +61,8 @@ class VolatilityPairConfig:
     @property
     def label(self) -> str:
         """Readable name, such as 'stretched ratio, hedged daily'."""
-        rule = {"stretched": "stretched ratio", "always": "always sell the first index"}
-        return f"{rule[self.rule]}, {'hedged daily' if self.hedge else 'unhedged'}"
+        rule = "stretched ratio" if self.rule == "stretched" else f"{self.rule} the first index"
+        return f"{rule}, {'hedged daily' if self.hedge else 'unhedged'}"
 
 
 class VolatilityPairStrategy:
@@ -109,8 +109,8 @@ class VolatilityPairStrategy:
             -1 to sell the first index's options and buy the second's, +1 for the
             reverse, 0 to stay out
         """
-        if self.config.rule == "always":
-            return -1
+        if self.config.rule != "stretched":
+            return -1 if self.config.rule == "always sell" else 1
         if abs(stretch) >= self.config.entry:
             return -1 if stretch > 0 else 1
         return 0

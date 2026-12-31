@@ -1,0 +1,20 @@
+,"stretched ratio, hedged daily","stretched ratio, unhedged","always sell Bank Nifty, hedged daily","always sell Bank Nifty, unhedged"
+base case,-0.76346,0.34322,-1.29456,-0.80482
+no costs at all,0.46734,0.83230,-0.35377,-0.61966
+"taxes and fees, no slippage",0.08270,0.79905,-0.81815,-0.64642
+double slippage,-1.17160,-0.06527,-1.73122,-0.95757
+triple slippage,-1.33860,-0.37235,-2.11344,-1.10268
+trade at the signal's own close,-0.65061,0.10860,,
+trade two days after the signal,-0.87174,0.40579,,
+open at 1 standard deviation,-1.28816,-0.13110,,
+open at 2 standard deviations,-0.45900,0.17255,,
+close only at the average,-0.66722,0.50757,,
+hold to expiry once opened,-0.47345,0.41915,,
+compare with the past 6 months,-0.88248,0.35194,,
+compare with the past 2 years,-0.85772,0.13200,,
+allow for recent movement,-0.95737,-0.15620,,
+close a week before expiry,-0.99500,0.03793,-2.28406,-1.11839
+25-delta strangles,-0.58710,0.33721,-1.99329,-1.31159
+same index value on both sides,-0.62241,0.37516,-1.03188,-0.80600
+hedge only after a 20% drift,-0.67497,,-1.06846,
+"whole lots, Rs 2 crore account",-0.74968,0.35242,-1.26495,-0.77327

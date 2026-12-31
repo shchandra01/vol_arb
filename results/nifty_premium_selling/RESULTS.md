@@ -82,7 +82,7 @@ Sharpe ratio of the managed versions when one thing changes.
 - **Prices during the day.** Exits are checked once a day, at the close.
 - **Two trading days with no file at NSE:** 9 October 2013 and 30 March 2021. Neither was an expiry day.
 
-Tax and fee rates came from broker pages and should be checked against a contract note. A backtest is not a track record: nobody traded these prices.
+Today's taxes and fees apply to the whole history. Securities transaction tax and exchange fees match NSE's circulars ([tax](https://nsearchives.nseindia.com/content/circulars/FATAX73524.pdf), [fees](https://nsearchives.nseindia.com/content/circulars/FA73061.pdf)). Stamp duty, SEBI fees, GST and brokerage came from broker pages and should be checked against a contract note. A backtest is not a track record: nobody traded these prices.
 
 ## How the rules were fixed
 

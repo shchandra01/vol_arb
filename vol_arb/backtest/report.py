@@ -83,7 +83,6 @@ def growth_chart(results: List[BacktestResult], path: Path, versions: Dict[str, 
     for axis in axes.flat[len(names):]:
         axis.set_visible(False)
     handles, labels = axes.flat[0].get_legend_handles_labels()
-    # A single row is too short to fit the title and the legend above the panels.
     figure.suptitle("Growth of Rs 100 over and above cash, after costs", x=0.01, ha="left",
                     fontsize=13, color=INK)
     figure.legend(handles, labels, loc="upper right", ncols=2, frameon=False, fontsize=10,

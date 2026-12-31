@@ -115,7 +115,8 @@ class VolatilityPairBacktest:
                 makes any mean-reversion rule look better than it is
             lot_value: Rupee value of one futures or options lot, to trade whole lots
                 only. None allows fractions
-            start: First day of the account. If None, the first day with a reading
+            start: First day of the account. If None, or before the first reading of the
+                ratio's stretch, the day of that reading
         """
         self.pair = pair
         self.option_costs = option_costs or IndianOptionCosts()
@@ -143,7 +144,7 @@ class VolatilityPairBacktest:
         if known is None:
             raise ValueError(f"no {config.lookback}-day history of the ratio to trade on")
         readings = stretch.shift(self.execution_lag).to_numpy()
-        begin = days.get_loc(max(known, self.start) if self.start is not None else known)
+        begin = days.searchsorted(known if self.start is None else max(known, self.start))
 
         equity, position = self.capital, None
         trades, ledger, skipped = [], [], []

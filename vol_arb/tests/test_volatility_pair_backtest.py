@@ -58,11 +58,11 @@ def straddle(level, strike, years, vol):
 # --------------------------------------------------------------------- the bet
 def test_same_money_on_both_sides():
     pair = make_pair(random_paths(60))
-    trades = run(pair, rule="always").trades
+    trades = run(pair, rule="always sell").trades
     assert trades["banknifty_premium"].to_numpy() == pytest.approx(trades["nifty_premium"])
     assert (trades["nifty_units"] * trades["nifty_at_entry"]).to_numpy() == pytest.approx(
         trades["equity"].to_numpy())
-    same_value = run(pair, rule="always", match="value").trades
+    same_value = run(pair, rule="always sell", match="value").trades
     assert (same_value["banknifty_units"] * same_value["banknifty_at_entry"]).to_numpy() == \
         pytest.approx((same_value["nifty_units"] * same_value["nifty_at_entry"]).to_numpy())
 
@@ -71,8 +71,8 @@ def test_only_the_ratio_matters():
     """A rise of a quarter in both volatilities cancels out. In Bank Nifty's alone it costs a quarter."""
     still, rise = np.tile(START, (22, 1)), np.where(np.arange(22) >= 12, 1.25, 1.0)
     pair = make_pair(still, 0.20 * rise, 0.16 * rise)
-    together, day = run(pair, rule="always"), pair.days[12]
-    alone = run(make_pair(still, 0.20 * rise, 0.16), rule="always")
+    together, day = run(pair, rule="always sell"), pair.days[12]
+    alone = run(make_pair(still, 0.20 * rise, 0.16), rule="always sell")
     premium = together.trades["nifty_premium"].iloc[0]
     assert together.trades["entry"].iloc[0] < day < together.trades["exit"].iloc[0]
     assert abs(together.daily["gross"][day]) < 0.01 * premium
@@ -90,7 +90,7 @@ def test_fairly_priced_pairs_earn_nothing_and_dear_ones_earn_the_gap(eight_years
     """Average profit is what was collected less what it is worth at realized volatility."""
     implied, pair = eight_years
     for hedge in (True, False):
-        trades, edge = run(pair, rule="always", hedge=hedge).trades, []
+        trades, edge = run(pair, rule="always sell", hedge=hedge).trades, []
         for _, t in trades.iterrows():
             sessions = pair.days.get_loc(t["exit"]) - pair.days.get_loc(t["entry"])
             strike = float(t["banknifty_legs"].split("PE")[0][1:])
@@ -109,9 +109,19 @@ def test_fairly_priced_pairs_earn_nothing_and_dear_ones_earn_the_gap(eight_years
             assert edge.mean() > 0.10 * premium
 
 
+@pytest.mark.parametrize("hedge", [True, False])
+def test_always_buying_is_the_mirror_image_of_always_selling(hedge):
+    pair = make_pair(random_paths(60, seed=3))
+    sell, buy = (run(pair, rule=rule, hedge=hedge).trades.iloc[0]
+                 for rule in ("always sell", "always buy"))
+    assert (sell["sold"], buy["sold"]) == ("BANKNIFTY", "NIFTY")
+    assert (sell["entry"], sell["exit"]) == (buy["entry"], buy["exit"])
+    assert buy["gross"] == pytest.approx(-sell["gross"]) and abs(sell["gross"]) > 1000
+
+
 def test_hedging_removes_most_of_the_noise(eight_years):
     _, pair = eight_years
-    spread = {hedge: run(pair, rule="always", hedge=hedge).trades["gross"].std()
+    spread = {hedge: run(pair, rule="always sell", hedge=hedge).trades["gross"].std()
               for hedge in (True, False)}
     assert spread[True] < 0.5 * spread[False]
 
@@ -119,7 +129,7 @@ def test_hedging_removes_most_of_the_noise(eight_years):
 def test_hedged_profit_matches_a_recalculation_from_the_index_path():
     paths = random_paths(90, seed=5)
     pair = make_pair(paths, bank_vol=0.21)
-    trades = run(pair, rule="always").trades
+    trades = run(pair, rule="always sell").trades
     assert len(trades) >= 3
     wiggle = 1 + 0.001 * (np.arange(90) % 3)
     for _, trade in trades.iterrows():
@@ -150,7 +160,7 @@ def test_opens_and_closes_at_the_thresholds():
         False, False, True, True, False]
     held = VolatilityPairStrategy(VolatilityPairConfig(exit=None))
     assert not held.closes(-1, -2.0)
-    always = VolatilityPairStrategy(VolatilityPairConfig(rule="always"))
+    always = VolatilityPairStrategy(VolatilityPairConfig(rule="always sell"))
     assert always.opens(np.nan) == -1 and not always.closes(-1, -9.0)
 
 
@@ -227,7 +237,7 @@ def test_the_month_is_at_least_min_days_away(bank_weekday):
 
 
 # -------------------------------------------------------------------- the engine
-@pytest.mark.parametrize("rule", ["stretched", "always"])
+@pytest.mark.parametrize("rule", ["stretched", "always sell"])
 def test_daily_profits_add_up_to_the_trades(rule):
     vols = 0.20 * np.exp(0.06 * np.random.default_rng(3).standard_normal(250))
     result = run(make_pair(random_paths(250), bank_vol=vols), account={}, rule=rule)
@@ -261,7 +271,7 @@ def test_both_sides_end_when_the_first_one_expires():
     """As through most of 2024, when Bank Nifty expired on Wednesday and Nifty on Thursday."""
     paths = random_paths(90, seed=7)
     pair = make_pair(paths, bank_weekday=2)
-    trades = run(pair, rule="always").trades
+    trades = run(pair, rule="always sell").trades
     ended = trades[trades["exit_reason"] == "expiry"]
     assert len(ended) >= 3
     assert (ended["exit"] == ended["banknifty_expiry"]).all()
@@ -277,7 +287,7 @@ def test_both_sides_end_when_the_first_one_expires():
 @pytest.mark.parametrize("bank_weekday", [3, 2])
 def test_closes_early_when_told_not_to_hold_to_expiry(bank_weekday):
     pair = make_pair(random_paths(90), bank_weekday=bank_weekday)
-    trades = run(pair, rule="always", hold_to_expiry=False).trades
+    trades = run(pair, rule="always sell", hold_to_expiry=False).trades
     early = trades[trades["exit_reason"] == "moved to the next month"]
     assert len(early) >= 3 and "expiry" not in set(trades["exit_reason"])
     assert ((early["banknifty_expiry"] - early["exit"]).dt.days == 6).all()  # first day below 7
@@ -292,7 +302,7 @@ def test_taxes_and_brokerage_match_a_recalculation_of_every_order():
     """
     paths = random_paths(60, seed=7)
     pair = make_pair(paths, bank_weekday=2)
-    trades = run(pair, account={}, rule="always").trades
+    trades = run(pair, account={}, rule="always sell").trades
     trade = trades[trades["exit_reason"] == "expiry"].iloc[-1]
     first, last = (pair.days.get_loc(trade[c]) for c in ("entry", "exit"))
     wiggle = 0.20 * (1 + 0.001 * (np.arange(60) % 3))
@@ -341,13 +351,13 @@ def test_the_holder_pays_the_tax_when_options_expire():
 
 
 def test_unhedged_pairs_never_trade_futures():
-    trades = run(make_pair(random_paths(90)), account={}, rule="always", hedge=False).trades
+    trades = run(make_pair(random_paths(90)), account={}, rule="always sell", hedge=False).trades
     assert (trades[["banknifty_futures", "nifty_futures", "hedging_costs"]] == 0).all(axis=None)
 
 
 def test_a_hedge_band_trades_futures_less():
     pair = make_pair(random_paths(250))
-    daily, band = (run(pair, account={}, rule="always", hedge_band=b).trades["hedging_costs"].sum()
+    daily, band = (run(pair, account={}, rule="always sell", hedge_band=b).trades["hedging_costs"].sum()
                    for b in (0.0, 0.2))
     assert 0 < band < 0.8 * daily
 
@@ -363,7 +373,7 @@ def test_whole_lots_only():
             super()._trade_future(position, side, units, atm_volatility)
 
     result = Watched(pair, capital=2e7, lot_value=1.6e6, **FREE).run(
-        VolatilityPairStrategy(VolatilityPairConfig(rule="always", lookback=10)))
+        VolatilityPairStrategy(VolatilityPairConfig(rule="always sell", lookback=10)))
     for name in ("banknifty", "nifty"):
         lots = result.trades[f"{name}_units"] * result.trades[f"{name}_at_entry"] / 1.6e6
         assert lots.to_numpy() == pytest.approx(lots.round().to_numpy())
@@ -377,14 +387,14 @@ def test_a_side_that_cannot_be_opened_is_skipped_and_retried():
         return data.assign(contracts=data["contracts"].where(~data["date"].isin(first), 50.0))
 
     pair = make_pair(random_paths(40), change=thin)
-    result = run(pair, rule="always")
+    result = run(pair, rule="always sell")
     assert result.trades["entry"].iloc[0] == pair.days[20]
     assert result.skipped["reason"].str.contains("BANKNIFTY: no liquid PE").all()
     assert result.skipped["day"].iloc[-1] == pair.days[19]
 
 
 def test_strangles_sell_further_out():
-    trades = run(make_pair(random_paths(60)), rule="always", delta=0.25).trades
+    trades = run(make_pair(random_paths(60)), rule="always sell", delta=0.25).trades
     for legs, level in zip(trades["nifty_legs"], trades["nifty_at_entry"]):
         put, call = (float(k) for k in re.findall(r"(\d+)(?:PE|CE)", legs))
         assert put < 0.99 * level and call > 1.01 * level
@@ -398,6 +408,14 @@ def test_histories_must_have_the_same_days():
     assert IndexPair(late, OptionHistory(nifty)).days[0] == pd.Timestamp("2020-01-09")
     with pytest.raises(DataError, match="2020-01-15"):
         IndexPair(OptionHistory(bank[bank["date"] != "2020-01-15"]), OptionHistory(nifty))
+
+
+def test_starts_on_the_day_asked_for_or_the_next_session():
+    pair = make_pair(random_paths(40))
+    first = pair.days[8]  # 80% of a 10-day lookback
+    for asked, begins in ((None, first), ("2019-01-01", first), ("2020-02-01", "2020-02-03")):
+        start = asked and pd.Timestamp(asked)
+        assert run(pair, {**FREE, "start": start}).daily.index[0] == pd.Timestamp(begins)
 
 
 def test_needs_a_history_of_the_ratio():
@@ -479,6 +497,7 @@ def test_report_runs_from_cached_files_to_tables(tmp_path, monkeypatch):
             rows.to_parquet(path)
     kept = ("base case", "no costs at all", "hedge only after a 20% drift", "hold to expiry once opened")
     monkeypatch.setattr(report, "CHECKS", {name: report.CHECKS[name] for name in kept})
+    monkeypatch.setattr(report, "AFTERWARDS", report.AFTERWARDS[:2])
     monkeypatch.setattr(report, "PERIODS", {"first": ("2020-01-01", "2021-03-31"),
                                             "second": ("2021-04-01", "2099-12-31")})
     report.main(["--start", "2020-01-01", "--end", "2022-12-31", "--cache", str(tmp_path / "cache"),
@@ -486,7 +505,7 @@ def test_report_runs_from_cached_files_to_tables(tmp_path, monkeypatch):
 
     out = {path.stem: pd.read_csv(path) for path in (tmp_path / "out").glob("*.csv")}
     assert set(out) == {"versions", "periods", "shocks", "years", "by_direction", "by_stretch",
-                        "robustness_sharpe", "robustness_annual_return", "trades",
+                        "afterwards", "robustness_sharpe", "robustness_annual_return", "trades",
                         "daily_returns", "ratio"}
     assert list(out["versions"]["version"]) == list(report.VERSIONS)
     assert out["versions"]["from"].nunique() == 1  # every version starts on the same day

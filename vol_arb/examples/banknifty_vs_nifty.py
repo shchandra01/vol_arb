@@ -17,6 +17,8 @@ What is tested was fixed before any Bank Nifty price history was loaded:
 - Whether a wider gap paid more, counting every month and not only the ones traded
 - The bar for paper trading: after costs the 90% range of the main version's Sharpe ratio
   is above zero, and it still makes money at double slippage and in two of three periods
+
+Runs added later, to explain the results, are kept apart in AFTERWARDS.
 """
 
 import argparse
@@ -61,8 +63,8 @@ from vol_arb.strategies.volatility_pair import (
 VERSIONS = {
     "stretched ratio, hedged daily": VolatilityPairConfig(),
     "stretched ratio, unhedged": VolatilityPairConfig(hedge=False),
-    "always sell Bank Nifty, hedged daily": VolatilityPairConfig(rule="always"),
-    "always sell Bank Nifty, unhedged": VolatilityPairConfig(rule="always", hedge=False),
+    "always sell Bank Nifty, hedged daily": VolatilityPairConfig(rule="always sell"),
+    "always sell Bank Nifty, unhedged": VolatilityPairConfig(rule="always sell", hedge=False),
 }
 
 
@@ -95,6 +97,19 @@ CHECKS: Dict[str, Tuple[dict, dict]] = {
     "whole lots, Rs 2 crore account": ({}, {"capital": 2e7, "lot_value": 1.6e6}),
 }
 SIGNAL_ONLY = {"entry", "exit", "lookback", "against_realized", "execution_lag"}
+
+# Added after the results were seen. Not part of the plan, so no evidence for a strategy.
+MIRROR = {
+    "always buy Bank Nifty, hedged daily": VolatilityPairConfig(rule="always buy"),
+    "always buy Bank Nifty, unhedged": VolatilityPairConfig(rule="always buy", hedge=False),
+}
+AFTERWARDS = [
+    *(("mirror image", label, config, {}) for label, config in MIRROR.items()),
+    *(("mirror image, double slippage", label, config, _slippage(2))
+      for label, config in MIRROR.items()),
+    *(("from 2012, once Bank Nifty options were liquid", label, config,
+       {"start": pd.Timestamp("2012-01-01")}) for label, config in {**VERSIONS, **MIRROR}.items()),
+]
 
 SHOCKS: Windows = {
     "RBI defends the rupee, 2013": ("2013-07-15", "2013-09-10"),
@@ -145,7 +160,7 @@ def run_all(pair: IndexPair, jobs: List[Tuple[str, VolatilityPairConfig, dict]],
 def matters(config: VolatilityPairConfig, changes: Tuple[dict, dict]) -> bool:
     """Whether a check can affect a version. Its place in the table stays empty if not."""
     changed = set(changes[0]) | set(changes[1])
-    if config.rule == "always" and changed and changed <= SIGNAL_ONLY:
+    if config.rule != "stretched" and changed and changed <= SIGNAL_ONLY:
         return False
     return config.hedge or changed != {"hedge_band"}
 
@@ -227,7 +242,7 @@ def ratio_chart(pair: IndexPair, config: VolatilityPairConfig, trades: pd.DataFr
     past = np.log(ratio).shift(1).rolling(config.lookback, min_periods=int(0.8 * config.lookback))
     middle, width = past.mean(), config.entry * past.std()
     shown = slice(middle.first_valid_index(), None)
-    figure, axis = plt.subplots(figsize=(10, 4.2))
+    figure, axis = plt.subplots(figsize=(10, 4.6))
     axis.fill_between(middle[shown].index, np.exp(middle - width)[shown],
                       np.exp(middle + width)[shown], color=LINE, lw=0,
                       label=f"Within {config.entry} standard deviations of the past year")
@@ -238,10 +253,11 @@ def ratio_chart(pair: IndexPair, config: VolatilityPairConfig, trades: pd.DataFr
         axis.plot(days, ratio.reindex(days), marker, color=INK, ms=5, lw=0,
                   label=f"Sold {'Bank Nifty' if sold == 'BANKNIFTY' else 'Nifty'} options")
     tidy(axis)
-    axis.legend(loc="upper left", frameon=False, fontsize=9, labelcolor=QUIET, ncols=2)
-    axis.set_title("How dear Bank Nifty options are against Nifty options", loc="left",
-                   fontsize=13, color=INK, pad=12)
-    figure.tight_layout()
+    figure.suptitle("How dear Bank Nifty options are against Nifty options", x=0.01, ha="left",
+                    fontsize=13, color=INK)
+    figure.legend(loc="upper left", bbox_to_anchor=(0.0, 0.94), frameon=False, fontsize=9,
+                  labelcolor=QUIET, ncols=2)
+    figure.tight_layout(rect=(0, 0, 1, 0.88))
     figure.savefig(path, dpi=160)
     plt.close(figure)
 
@@ -291,7 +307,10 @@ def main(arguments: Optional[List[str]] = None) -> None:
             if matters(config, (rules, account)):
                 jobs.append((label, replace(config, **rules), {"start": start, **account}))
                 places.append((check, label))
-    results = dict(zip(places, run_all(pair, jobs)))
+    jobs += [(label, config, {"start": start, **account})
+             for _, label, config, account in AFTERWARDS]
+    finished = run_all(pair, jobs)
+    results, later = dict(zip(places, finished)), finished[len(places):]
     versions = [results["base case", label] for label in VERSIONS]
     always = [r for r in versions if r.label.startswith("always")]
     stretched = [r for r in versions if r.label.startswith("stretched")]
@@ -305,6 +324,8 @@ def main(arguments: Optional[List[str]] = None) -> None:
         "years": yearly_table(versions, benchmarks),
         "by_direction": direction_table(stretched),
         "by_stretch": stretch_table(always),
+        "afterwards": version_table(later, index).set_index(
+            pd.Index([run for run, *_ in AFTERWARDS], name="run"), append=True),
         **{f"robustness_{name}": checked[name].unstack().reindex(CHECKS)[list(VERSIONS)]
            for name in ("sharpe", "annual_return")},
     }
@@ -338,6 +359,9 @@ def main(arguments: Optional[List[str]] = None) -> None:
                             ("Monthly correlation", "monthly_correlation")):
             if name in tables:
                 print(f"\n{title}\n", tables[name])
+        print("\nRuns added after seeing the results\n", tables["afterwards"][
+            ["annual_return", "sharpe", "sharpe_low", "sharpe_high", "max_drawdown", "trades",
+             "gross_per_100", "costs_per_100", "net_per_100"]])
     print(f"\nTables and charts written to {output}/")
 
 

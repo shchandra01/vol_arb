@@ -13,7 +13,8 @@ Volatility arbitrage exploits differences between implied volatility (from optio
   - Volatility mean reversion
   - Calendar spreads
   - Straddles and strangles
-- **Nifty premium-selling backtest** on NSE's own end-of-day option prices, with Indian taxes and fees
+- **Two backtests** on NSE's own end-of-day option prices, with Indian taxes and fees: selling Nifty
+  premium, and Bank Nifty against Nifty volatility
 - **Market data fetching** via yfinance, and NSE's daily F&O files
 - **Example scripts** demonstrating strategy usage
 
@@ -27,24 +28,29 @@ vol_arb/
 │   │   ├── vol_mean_reversion.py     # Mean reversion strategy
 │   │   ├── calendar_spread.py        # Calendar/time spreads
 │   │   ├── straddle_strangle.py      # Straddle/strangle strategies
-│   │   └── premium_selling.py        # Iron condors and put spreads on an index
+│   │   ├── premium_selling.py        # Iron condors and put spreads on an index
+│   │   └── volatility_pair.py        # One index's volatility against another's
 │   ├── backtest/
 │   │   ├── engine.py                 # End-of-day options backtest
+│   │   ├── pair_engine.py            # The same for two indexes, hedged with futures
 │   │   ├── costs.py                  # Indian taxes, fees, brokerage, slippage
-│   │   └── metrics.py                # Performance statistics
+│   │   ├── metrics.py                # Performance statistics
+│   │   └── report.py                 # Tables and charts the reports share
 │   ├── utils/
 │   │   ├── volatility.py             # Volatility calculations
 │   │   └── black_scholes.py          # Option pricing and Greeks
 │   ├── data/
 │   │   ├── market_data.py            # Market data fetching
 │   │   ├── nse_bhavcopy.py           # NSE end-of-day F&O files: download and cache
-│   │   └── option_history.py         # Option chains, implied vol, settlement levels
+│   │   ├── option_history.py         # Option chains, implied vol, settlement levels
+│   │   └── index_pair.py             # Two indexes on the same days: volatility ratio
 │   └── examples/
 │       ├── example_volatility_comparison.py
 │       ├── example_straddle_strategy.py
 │       ├── example_calendar_spread.py
-│       └── nifty_premium_selling.py
-├── results/                          # Output of the Nifty backtest
+│       ├── nifty_premium_selling.py
+│       └── banknifty_vs_nifty.py
+├── results/                          # Output of the two backtests
 ├── requirements.txt
 ├── LICENSE
 └── README.md
@@ -272,6 +278,49 @@ print(performance(result.daily["return"]))
 print(result.trades[["entry", "exit", "legs", "net_points", "exit_reason"]].tail())
 ```
 
+### 6. Bank Nifty Against Nifty Volatility
+
+Sells at-the-money options on the index whose implied volatility looks dear and buys the same
+value on the other, so that what matters is the gap between the two and not the level of either.
+
+```bash
+python -m vol_arb.examples.banknifty_vs_nifty --download
+```
+
+The first run downloads NSE's daily files again, because the Nifty backtest keeps only the
+Nifty's prices from them (about 20 minutes). Later runs take about a minute.
+
+**Result:** the strategy lost 2.2% a year after costs and missed all three parts of the bar set
+for it in advance. It made Rs 3.7 before costs on every Rs 100 of premium, and costs took
+Rs 11.1. [RESULTS.md](results/banknifty_vs_nifty/RESULTS.md) has the details.
+
+**Rules** (`VolatilityPairConfig`):
+- The signal is Bank Nifty's implied volatility divided by Nifty's, compared with its own past
+  year. The trade opens at 1.5 standard deviations and closes at 0.5, or at expiry
+- Both sides use the same month and the same rupees of premium
+- Each side is hedged once a day with its own monthly future
+- A signal at one close is traded at the next
+
+**Assumptions to know about,** besides those of the Nifty backtest:
+- Futures orders cost 0.01% of their value in slippage, and more when volatility is above 15%
+- Futures held to expiry settle without transaction tax
+
+```python
+from vol_arb.backtest import VolatilityPairBacktest, performance
+from vol_arb.data.index_pair import IndexPair
+from vol_arb.data.nse_bhavcopy import NSEBhavcopy
+from vol_arb.data.option_history import OptionHistory
+from vol_arb.strategies.volatility_pair import VolatilityPairConfig, VolatilityPairStrategy
+
+nse = NSEBhavcopy(symbols=("NIFTY", "BANKNIFTY"))
+pair = IndexPair(*(OptionHistory(nse.load("2018-01-01", "2026-12-29", symbol))
+                   for symbol in ("BANKNIFTY", "NIFTY")))
+result = VolatilityPairBacktest(pair).run(VolatilityPairStrategy(VolatilityPairConfig()))
+
+print(performance(result.daily["return"]))
+print(result.trades[["entry", "exit", "sold", "stretch", "gross", "net", "exit_reason"]].tail())
+```
+
 ## Volatility Calculations
 
 The framework includes multiple volatility estimators:
@@ -402,7 +451,7 @@ This framework is designed for educational and research purposes. Always:
 pytest vol_arb/tests
 ```
 
-The backtest is tested against made-up markets where the right answer is known: fairly
+The backtests are tested against made-up markets where the right answer is known: fairly
 priced options must earn nothing, daily profits must add up to each trade's result, and
 changing later prices must not change earlier trades.
 
