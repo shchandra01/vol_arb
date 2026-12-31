@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from vol_arb.backtest.costs import IndianOptionCosts
-from vol_arb.data.option_history import CALL, DataError, OptionHistory
+from vol_arb.data.option_history import CALL, DataError, ExpiryChain, OptionHistory
 from vol_arb.strategies.premium_selling import Leg, PremiumSellingStrategy
 
 COST_CATEGORIES = ("slippage", "taxes", "fees", "brokerage")
@@ -39,6 +39,19 @@ class BacktestResult:
     trades: pd.DataFrame
     daily: pd.DataFrame
     skipped: pd.DataFrame
+
+
+def mark_legs(chain: ExpiryChain, legs: Sequence[Leg]) -> Tuple[float, List[float], int]:
+    """Value per unit of a position, its leg prices, and how many had no live price."""
+    marks = [chain.mark(leg.strike, leg.option_type) for leg in legs]
+    value = sum(leg.side * mark.price for leg, mark in zip(legs, marks))
+    return value, [m.price for m in marks], sum(m.source != "live" for m in marks)
+
+
+def leg_payoffs(legs: Sequence[Leg], level: float) -> List[float]:
+    """What the holder of each leg receives when the index settles at `level`."""
+    return [max(level - leg.strike if leg.option_type == CALL else leg.strike - level, 0.0)
+            for leg in legs]
 
 
 class PremiumSellingBacktest:
@@ -124,7 +137,7 @@ class PremiumSellingBacktest:
         if self.execution_lag:
             expiry = history.follow_expiry(expiry, days[opened - self.execution_lag], days[opened])
         chain = history.chain(days[opened], expiry)
-        value, prices, stale = self._value(chain, legs)
+        value, prices, stale = mark_legs(chain, legs)
         credit = -value
         if credit <= 0:
             return None, [], "no net credit"
@@ -143,8 +156,7 @@ class PremiumSellingBacktest:
             expiry = history.follow_expiry(expiry, days[i - 1], day)
             if day == expiry:
                 level = history.settlement(expiry)
-                payoffs = [max(level - leg.strike if leg.option_type == CALL
-                               else leg.strike - level, 0.0) for leg in legs]
+                payoffs = leg_payoffs(legs, level)
                 new_value = sum(leg.side * payoff for leg, payoff in zip(legs, payoffs))
                 cost = self._charge(spent, [
                     self.costs.expire(payoff, units, leg.side > 0)
@@ -154,7 +166,7 @@ class PremiumSellingBacktest:
                 break
 
             chain = history.chain(day, expiry)
-            new_value, prices, missing = self._value(chain, legs)
+            new_value, prices, missing = mark_legs(chain, legs)
             stale += missing
             cost = 0.0
             if exit_index is None:
@@ -191,13 +203,6 @@ class PremiumSellingBacktest:
             "stale_marks": stale,
         }
         return trade, flows, ""
-
-    @staticmethod
-    def _value(chain, legs: Sequence[Leg]) -> Tuple[float, List[float], int]:
-        """Value per unit of the position, leg prices, and legs without a live price."""
-        marks = [chain.mark(leg.strike, leg.option_type) for leg in legs]
-        value = sum(leg.side * mark.price for leg, mark in zip(legs, marks))
-        return value, [m.price for m in marks], sum(m.source != "live" for m in marks)
 
     @staticmethod
     def _charge(spent: Dict[str, float], costs: Sequence[Dict[str, float]]) -> float:

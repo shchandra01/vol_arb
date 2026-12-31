@@ -107,6 +107,18 @@ class ExpiryChain:
         strikes, vols = self.smile
         return float(np.interp(self.forward, strikes, vols)) if strikes.size else np.nan
 
+    def hedge_ratio(self, strike: float, option_type: str) -> float:
+        """
+        Points an option gains per point on the future, at the smile's volatility for
+        its strike. Defined for every strike, traded or not, unlike `delta`.
+        """
+        strikes, vols = self.smile
+        if not strikes.size:
+            return np.nan
+        vol = np.interp(strike, strikes, vols)
+        return float(np.exp(-self.rate * self.years) * black76_delta(
+            self.forward, strike, self.years, vol, _NAMES[option_type]))
+
     def mark(self, strike: float, option_type: str) -> Mark:
         """
         Value one contract: its closing price if it was trading into the close,
@@ -173,6 +185,7 @@ class OptionHistory:
         if data["symbol"].nunique() != 1:
             raise ValueError("OptionHistory needs exactly one symbol")
         self.rate = rate
+        self.symbol = str(data["symbol"].iloc[0])
         data = _correct_holiday_expiries(data)
         options = data[data["kind"] == "OPT"].sort_values(
             ["date", "expiry", "strike"], kind="stable")
@@ -201,12 +214,26 @@ class OptionHistory:
             (row.date, row.expiry): (row.close, row.settle)
             for row in self.futures.itertuples()
         }
+        self._monthly: Dict[pd.Timestamp, List[pd.Timestamp]] = {}
+        for day, expiry in self._future:
+            self._monthly.setdefault(day, []).append(expiry)
         self._chains: Dict[Tuple[pd.Timestamp, pd.Timestamp], ExpiryChain] = {}
 
     # ----------------------------------------------------------------- chains
     def expiries(self, day: pd.Timestamp) -> List[pd.Timestamp]:
         """Expiries listed on a day, nearest first."""
         return self._expiries[day]
+
+    def monthly_expiries(self, day: pd.Timestamp) -> List[pd.Timestamp]:
+        """The expiries that also have a future, nearest first. Weekly ones have none."""
+        return [e for e in self._monthly.get(day, []) if self.has_chain(day, e)]
+
+    def future(self, day: pd.Timestamp, expiry: pd.Timestamp) -> float:
+        """Daily settlement price of the index future for a monthly expiry."""
+        price = self._future.get((day, expiry), (np.nan, np.nan))[1]
+        if not price > 0:
+            raise DataError(f"no {self.symbol} future for {expiry:%Y-%m-%d} on {day:%Y-%m-%d}")
+        return float(price)
 
     def has_chain(self, day: pd.Timestamp, expiry: pd.Timestamp) -> bool:
         """Whether an expiry was listed on a day."""
@@ -351,7 +378,7 @@ class OptionHistory:
             usable = row[(row.index >= day) & row.notna()]
             if len(usable):
                 out[day] = usable.iloc[0]
-        return pd.Series(out, name="nifty_futures", dtype=float)
+        return pd.Series(out, name=f"{self.symbol.lower()}_futures", dtype=float)
 
     def missing_sessions(self) -> List[Tuple[pd.Timestamp, pd.Timestamp]]:
         """

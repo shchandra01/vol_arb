@@ -95,9 +95,22 @@ def sharpe_interval(
     return float(np.quantile(sharpes, tail)), float(np.quantile(sharpes, 1.0 - tail))
 
 
+def _outcomes(result: pd.Series) -> Dict[str, float]:
+    """Count, win rate, average win and loss, and t-statistic of the mean trade."""
+    wins, losses = result[result > 0], result[result <= 0]
+    return {
+        "trades": len(result),
+        "win_rate": float((result > 0).mean()),
+        "average_win": float(wins.mean()) if len(wins) else np.nan,
+        "average_loss": float(losses.mean()) if len(losses) else np.nan,
+        "worst_trade": float(result.min()),
+        "t_stat": float(result.mean() / result.std() * np.sqrt(len(result))),
+    }
+
+
 def trade_statistics(trades: pd.DataFrame) -> Dict[str, float]:
     """
-    Summarise individual trades.
+    Summarise individual premium-selling trades.
 
     Args:
         trades: The `trades` table of a BacktestResult
@@ -106,19 +119,34 @@ def trade_statistics(trades: pd.DataFrame) -> Dict[str, float]:
         Count, win rate, average win and loss, t-statistic of the mean trade, and
         costs as a share of the premium collected
     """
-    result = trades["return"]
-    wins, losses = result[result > 0], result[result <= 0]
     costs = trades[["slippage_points", "taxes_points", "fees_points", "brokerage_points"]]
     return {
-        "trades": len(trades),
-        "win_rate": float((result > 0).mean()),
-        "average_win": float(wins.mean()) if len(wins) else np.nan,
-        "average_loss": float(losses.mean()) if len(losses) else np.nan,
-        "worst_trade": float(result.min()),
-        "t_stat": float(result.mean() / result.std() * np.sqrt(len(result))),
+        **_outcomes(trades["return"]),
         "credit_points": float(trades["credit_points"].mean()),
         "gross_points": float(trades["gross_points"].mean()),
         "cost_points": float(costs.sum(axis=1).mean()),
         "net_points": float(trades["net_points"].mean()),
         "cost_share_of_credit": float(costs.sum().sum() / trades["credit_points"].sum()),
+    }
+
+
+def pair_trade_statistics(trades: pd.DataFrame) -> Dict[str, float]:
+    """
+    Summarise individual volatility-pair trades.
+
+    Args:
+        trades: The `trades` table of a VolatilityPairBacktest
+
+    Returns:
+        Count, win rate, average win and loss, t-statistic of the mean trade, and in
+        rupees per Rs 100 of premium traded on each side: result before costs, costs,
+        the part of the costs that went on hedging, and result after costs
+    """
+    totals = trades[["gross", "net", "hedging_costs"]].sum() * 100.0 / trades["premium"].sum()
+    return {
+        **_outcomes(trades["return"]),
+        "gross_per_100": float(totals["gross"]),
+        "costs_per_100": float(totals["gross"] - totals["net"]),
+        "hedging_costs_per_100": float(totals["hedging_costs"]),
+        "net_per_100": float(totals["net"]),
     }

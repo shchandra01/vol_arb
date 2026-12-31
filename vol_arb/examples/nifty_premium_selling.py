@@ -31,6 +31,13 @@ from vol_arb.backtest import (
     sharpe_interval,
     trade_statistics,
 )
+from vol_arb.backtest.report import (
+    Windows,
+    growth_chart,
+    print_progress,
+    shock_table,
+    yearly_table,
+)
 from vol_arb.data.nse_bhavcopy import NSEBhavcopy
 from vol_arb.data.option_history import OptionHistory
 from vol_arb.strategies.premium_selling import (
@@ -61,7 +68,7 @@ CHECKS: Dict[str, Tuple[dict, dict]] = {
     "stop loss only": ({"profit_target": None}, {}),
 }
 
-SHOCKS = {
+SHOCKS: Windows = {
     "Global financial crisis": ("2008-09-01", "2008-11-28"),
     "May 2009 election surge": ("2009-05-15", "2009-05-29"),
     "Aug 2015 China devaluation": ("2015-08-17", "2015-09-04"),
@@ -104,66 +111,6 @@ def variant_table(results: List[BacktestResult], index: pd.Series) -> pd.DataFra
     return pd.DataFrame(rows).set_index("variant")
 
 
-def shock_table(results: List[BacktestResult], index: pd.Series) -> pd.DataFrame:
-    """Return of each variant and of Nifty futures through each shock."""
-    def over(returns: pd.Series, window: Tuple[str, str]) -> float:
-        inside = returns[window[0]:window[1]]
-        if returns.index[0] > pd.Timestamp(window[0]) or inside.empty:
-            return float("nan")  # the strategy was not trading yet
-        return float((1 + inside).prod() - 1)
-
-    columns = {"Nifty futures": index, **{r.label: r.daily["return"] for r in results}}
-    return pd.DataFrame({name: {shock: over(returns, window) for shock, window in SHOCKS.items()}
-                         for name, returns in columns.items()})
-
-
-def yearly_table(results: List[BacktestResult], index: pd.Series) -> pd.DataFrame:
-    """Calendar-year returns."""
-    columns = {"Nifty futures": index, **{r.label: r.daily["return"] for r in results}}
-    return pd.DataFrame({name: (1 + returns).groupby(returns.index.year).prod() - 1
-                         for name, returns in columns.items()})
-
-
-def growth_chart(results: List[BacktestResult], path: Path) -> None:
-    """Growth of Rs 100 for each strategy, managed against held to expiry."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    ink, quiet, accent, rest, line = "#191919", "#666666", "#257de0", "#a3a3a3", "#e4e4e4"
-    names = list(dict.fromkeys(r.label.split(",")[0] for r in results))
-    rows = (len(names) + 1) // 2
-    figure, axes = plt.subplots(rows, 2, figsize=(10, 3.1 * rows), sharey=True, squeeze=False)
-    for axis, name in zip(axes.flat, names):
-        for result in results:
-            if not result.label.startswith(name + ","):
-                continue
-            managed = result.label.endswith("managed")
-            growth = 100 * (1 + result.daily["return"]).cumprod()
-            axis.plot(growth.index, growth, lw=2 if managed else 1.5, zorder=3 if managed else 2,
-                      color=accent if managed else rest,
-                      label="Managed daily" if managed else "Held to expiry")
-        axis.axhline(100, color=quiet, lw=0.8, zorder=1)
-        axis.set_title(f"{name.capitalize()}, from {growth.index[0]:%b %Y}", loc="left",
-                       fontsize=11, color=ink)
-        axis.grid(axis="y", color=line, lw=0.8)
-        axis.set_axisbelow(True)
-        axis.tick_params(colors=quiet, labelsize=9, length=0, labelleft=True)
-        for side in ("top", "right", "left"):
-            axis.spines[side].set_visible(False)
-        axis.spines["bottom"].set_color(line)
-    for axis in axes.flat[len(names):]:
-        axis.set_visible(False)
-    handles, labels = axes.flat[0].get_legend_handles_labels()
-    figure.suptitle("Growth of Rs 100 over and above cash, after costs", x=0.01, ha="left",
-                    fontsize=13, color=ink)
-    figure.legend(handles, labels, loc="upper right", ncols=2, frameon=False, fontsize=10,
-                  labelcolor=quiet)
-    figure.tight_layout()
-    figure.savefig(path, dpi=160)
-    plt.close(figure)
-
-
 def main(arguments: Optional[List[str]] = None) -> None:
     """Download if asked, run everything, and write the tables to a folder."""
     parser = argparse.ArgumentParser(description="Backtest defined-risk Nifty premium selling")
@@ -176,7 +123,7 @@ def main(arguments: Optional[List[str]] = None) -> None:
 
     nse = NSEBhavcopy(options.cache)
     if options.download:
-        report = nse.download(options.start, options.end, progress=_print_progress)
+        report = nse.download(options.start, options.end, progress=print_progress)
         print(f"\ndownloaded {report.downloaded}, already had {report.already_cached}, "
               f"{len(report.no_file)} days without a file, {len(report.failed)} failed")
         for day, problem in report.failed[:10]:
@@ -186,6 +133,7 @@ def main(arguments: Optional[List[str]] = None) -> None:
 
     history = OptionHistory(nse.load(options.start, options.end))
     index = history.futures_returns()
+    benchmarks = {"Nifty futures": index}
     print(f"{len(history.days)} trading days, {history.days[0]:%d %b %Y} to {history.days[-1]:%d %b %Y}")
 
     # Weekly Nifty options began in February 2019, so older ranges have monthly only.
@@ -207,8 +155,8 @@ def main(arguments: Optional[List[str]] = None) -> None:
         for base in bases})
     tables = {
         "variants": variant_table(variants, index),
-        "shocks": shock_table(variants, index),
-        "years": yearly_table(variants, index),
+        "shocks": shock_table(variants, benchmarks, SHOCKS),
+        "years": yearly_table(variants, benchmarks),
         "robustness_sharpe": robustness,
     }
     for name, table in tables.items():
@@ -217,7 +165,8 @@ def main(arguments: Optional[List[str]] = None) -> None:
         output / "trades.csv", index=False, float_format="%.4f")
     pd.DataFrame({r.label: r.daily["return"] for r in variants}).to_csv(
         output / "daily_returns.csv", float_format="%.7f")
-    growth_chart(variants, output / "growth.png")
+    growth_chart(variants, output / "growth.png",
+                 {"managed": "Managed daily", "held to expiry": "Held to expiry"})
 
     with pd.option_context("display.width", 200, "display.max_columns", 30, "display.precision", 3):
         print(tables["variants"][["years", "annual_return", "volatility", "sharpe", "sharpe_low",
@@ -226,11 +175,6 @@ def main(arguments: Optional[List[str]] = None) -> None:
         print("\nReturn through each shock\n", tables["shocks"])
         print("\nSharpe ratio when one thing changes\n", robustness)
     print(f"\nTables and chart written to {output}/")
-
-
-def _print_progress(done: int, total: int) -> None:
-    if done % 50 == 0 or done == total:
-        print(f"\r{done}/{total} days", end="", flush=True)
 
 
 if __name__ == "__main__":
