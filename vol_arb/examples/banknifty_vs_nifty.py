@@ -239,8 +239,8 @@ def ratio_chart(pair: IndexPair, config: VolatilityPairConfig, trades: pd.DataFr
     import matplotlib.pyplot as plt
 
     ratio = pair.implied(config.min_days)["ratio"]
-    past = np.log(ratio).shift(1).rolling(config.lookback, min_periods=int(0.8 * config.lookback))
-    middle, width = past.mean(), config.entry * past.std()
+    middle, deviation = VolatilityPairStrategy(config).usual(ratio)
+    width = config.entry * deviation
     shown = slice(middle.first_valid_index(), None)
     figure, axis = plt.subplots(figsize=(10, 4.6))
     axis.fill_between(middle[shown].index, np.exp(middle - width)[shown],

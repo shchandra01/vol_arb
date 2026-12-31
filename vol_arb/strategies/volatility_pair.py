@@ -93,10 +93,15 @@ class VolatilityPairStrategy:
         ratio = pair.implied(self.config.min_days)["ratio"]
         if self.config.against_realized:
             ratio = ratio / pair.realized_ratio(REALIZED_SESSIONS)
-        level, lookback = np.log(ratio), self.config.lookback
-        past = level.shift(1).rolling(
+        middle, width = self.usual(ratio)
+        return (np.log(ratio) - middle) / width
+
+    def usual(self, ratio: pd.Series) -> Tuple[pd.Series, pd.Series]:
+        """Average and standard deviation of the log ratio over the sessions before each day."""
+        lookback = self.config.lookback
+        past = np.log(ratio).shift(1).rolling(
             lookback, min_periods=int(np.ceil(self.MIN_READINGS * lookback)))
-        return (level - past.mean()) / past.std()
+        return past.mean(), past.std()
 
     def opens(self, stretch: float) -> int:
         """
